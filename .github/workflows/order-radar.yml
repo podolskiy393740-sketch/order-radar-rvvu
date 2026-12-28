@@ -1,0 +1,30 @@
+name: Order radar
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: order-radar-state
+          path: state
+        continue-on-error: true
+      - name: Run radar
+        env:
+          RADAR_FEEDS: https://www.fl.ru/rss/?category=-1
+          RADAR_BOT_TOKEN: ${{ secrets.RADAR_BOT_TOKEN }}
+          RADAR_CHAT_ID: ${{ secrets.RADAR_CHAT_ID }}
+        run: python order_radar.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: order-radar-state
+          path: state/order_radar.sqlite3
+          retention-days: 7
