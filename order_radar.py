@@ -1,9 +1,7 @@
-import os, re, sqlite3, urllib.request, urllib.parse, xml.etree.ElementTree as ET, html
+import os, re, sqlite3, urllib.request, urllib.parse, xml.etree.ElementTree as ET, html, json
 from datetime import datetime, timezone
-
-KEYWORDS = {'python':5,'fastapi':7,'django':4,'postgres':5,'postgresql':5,'api':3,'backend':5,'rag':8,'llm':7,'embeddings':7,'нейросет':6,'чат-бот':5,'telegram':4,'бот':3,'автоматизац':4}
-NEGATIVE = {'обзвон':-8,'холодн':-7,'лидоген':-7,'продаж':-5,'cloudflare':-8,'арбитраж':-10}
-
+KEYWORDS={'python':5,'fastapi':7,'django':4,'postgres':5,'postgresql':5,'api':3,'backend':5,'rag':8,'llm':7,'embeddings':7,'нейросет':6,'чат-бот':5,'telegram':4,'бот':3,'автоматизац':4}
+NEGATIVE={'обзвон':-8,'холодн':-7,'лидоген':-7,'продаж':-5,'cloudflare':-8,'арбитраж':-10}
 def clean(x): return re.sub(r'\s+',' ',html.unescape(x or '')).strip()
 def fetch(url):
     req=urllib.request.Request(url,headers={'User-Agent':'OrderRadar/1.0'})
@@ -19,10 +17,12 @@ def parse(source,payload):
         title,link=clean(find('title')),clean(find('link')); summary=clean(find('description','summary','content'))
         if title and link: out.append((title,link,summary))
     return out
-def notify(text):
+def notify(score,title,url):
     token,chat=os.getenv('RADAR_BOT_TOKEN'),os.getenv('RADAR_CHAT_ID')
     if not token or not chat: return False
-    data=urllib.parse.urlencode({'chat_id':chat,'text':text,'disable_web_page_preview':'true'}).encode()
+    text=f'Подходящий заказ\n\n{title}\nОценка соответствия: {score}\nПроверь описание и реши, брать ли его.'
+    markup=json.dumps({'inline_keyboard':[[{'text':'Открыть заказ','url':url}]]},ensure_ascii=False)
+    data=urllib.parse.urlencode({'chat_id':chat,'text':text,'disable_web_page_preview':'true','reply_markup':markup}).encode()
     req=urllib.request.Request('https://api.telegram.org/bot'+token+'/sendMessage',data=data,method='POST')
     with urllib.request.urlopen(req,timeout=20) as r: return r.status==200
 def main():
@@ -35,7 +35,10 @@ def main():
         for title,url,summary in rows:
             if db.execute('select 1 from seen where url=?',(url,)).fetchone(): continue
             db.execute('insert or ignore into seen values (?,?)',(url,datetime.now(timezone.utc).isoformat())); text=(title+' '+summary).lower(); score=max(0,sum(v for k,v in KEYWORDS.items() if k in text)+sum(v for k,v in NEGATIVE.items() if k in text)); fresh.append((score,title,url))
-    db.commit(); ranked=sorted(fresh,reverse=True)[:5]
-    if not ranked: print('Новых заказов нет.'); return 0
-    msg='Новые заказы (автоотклики выключены):\n'+'\n'.join(f'{i}. [{s}] {t}\n{u}' for i,(s,t,u) in enumerate(ranked,1)); print(msg); print('Уведомление отправлено.' if notify(msg) else 'Telegram не настроен.'); return 0
+    db.commit(); ranked=[x for x in sorted(fresh,reverse=True)[:10] if x[0]>=8]
+    if not ranked: print('Новых подходящих заказов нет.'); return 0
+    sent=0
+    for score,title,url in ranked:
+        print(f'[{score}] {title}\n{url}'); sent+=int(notify(score,title,url))
+    print(f'Отправлено уведомлений: {sent}'); return 0
 if __name__=='__main__': raise SystemExit(main())
